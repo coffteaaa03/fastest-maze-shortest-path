@@ -35,14 +35,26 @@ T = bytes.maketrans(b'#.SE\n', bytes([0, 1, 2, 3, 0]))
 def main():
     in_dir = os.environ.get('MAKEFUN_INPUT_DIR') or '/input'
     out_dir = os.environ.get('MAKEFUN_OUTPUT_DIR') or '/output'
-    name = os.listdir(in_dir)[0]
+    # Pick the input deterministically: first regular *.in file in
+    # sorted order (listdir order is arbitrary and could surface a
+    # stray non-input file first); fall back to the first regular file.
+    names = sorted(n for n in os.listdir(in_dir)
+                   if os.path.isfile(os.path.join(in_dir, n)))
+    name = next((n for n in names if n.endswith('.in')), names[0])
     with open(os.path.join(in_dir, name), 'rb') as f:
         data = f.read()
-    if data.endswith(b'\n'):
-        data = data[:-1]
+    if b'\r' in data:  # tolerate CRLF / CR line endings
+        data = data.replace(b'\r\n', b'\n').replace(b'\r', b'\n')
+    data = data.rstrip(b'\n')  # any number of trailing blank lines
     out = []
     ap_out = out.append
     for mb in data.split(b'\n\n'):
+        # Repeated blank lines leave a stray '\n' on a chunk edge;
+        # maze rows are never empty, so stripping chunk-edge newlines
+        # is safe and keeps the stride arithmetic below exact.
+        mb = mb.strip(b'\n')
+        if not mb:
+            continue
         nl = mb.find(b'\n')
         C = nl if nl >= 0 else len(mb)
         W = C + 1
@@ -62,10 +74,13 @@ def main():
         g = bytearray(W)
         g += mb.translate(T)
         g += bytes(W + 1)
-        if walls > 0.42 * len(mb):
+        # Integer form of walls > 42% of cells: exact at the boundary,
+        # no float rounding deciding which (both correct) search runs.
+        if walls * 100 > 42 * len(mb):
             # Unidirectional level BFS from S; E keeps mark 3.
-            g[W + si] = 0
-            frontier = [W + si]
+            start = W + si
+            g[start] = 0
+            frontier = [start]
             d = 0
             ans = -1
             while frontier:
@@ -110,13 +125,15 @@ def main():
                 frontier = nxt
             ap_out(str(ans))
             continue
-        # Bidirectional level BFS, smaller frontier first (1.5x bias to S).
+        # Bidirectional level BFS, smaller frontier first (1.5x bias to S,
+        # compared in integers: 2*len(fa) <= 3*len(fb) is the same test
+        # without a float multiply on every level).
         fa = [W + si]
         fb = [W + ei]
         da = db = 0
         ans = -1
         while fa and fb:
-            if len(fa) <= 1.5 * len(fb):
+            if 2 * len(fa) <= 3 * len(fb):
                 nxt = []
                 ap = nxt.append
                 da += 1
@@ -198,6 +215,7 @@ def main():
                 fb = nxt
         ap_out(str(ans))
     stem = name[:-3] if name.endswith('.in') else name
+    os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, stem + '.out'), 'w') as f:
         f.write('\n'.join(out) + '\n')
 
